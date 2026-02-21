@@ -1,0 +1,447 @@
+import { useState, useEffect } from 'react'
+import {
+  getTransactions,
+  createTransaction,
+  deleteTransaction,
+  getAccounts,
+  getCategories,
+  parseCsv,
+  importCsv,
+} from '../api'
+
+// Format a number as USD currency, e.g. -67.42 → "$67.42"
+const usd = (n) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(n))
+
+// Suggested column names per bank format
+const SUGGESTIONS = {
+  chase: { date: 'Transaction Date', amount: 'Amount', description: 'Description', category: 'Category' },
+  bofa:  { date: 'Date',             amount: 'Amount', description: 'Description', category: '' },
+}
+
+export default function Transactions() {
+  // ── Data ──────────────────────────────────────────────────────────────────
+  const [transactions, setTransactions] = useState([])
+  const [accounts, setAccounts] = useState([])
+  const [categories, setCategories] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  // ── Filters ───────────────────────────────────────────────────────────────
+  const [filterAccount, setFilterAccount] = useState('')
+  const [filterCategory, setFilterCategory] = useState('')
+  const [filterFrom, setFilterFrom] = useState('')
+  const [filterTo, setFilterTo] = useState('')
+
+  // ── Manual add form ───────────────────────────────────────────────────────
+  const [newDate, setNewDate] = useState('')
+  const [newAmount, setNewAmount] = useState('')
+  const [newDesc, setNewDesc] = useState('')
+  const [newAccount, setNewAccount] = useState('')
+  const [newCategory, setNewCategory] = useState('')
+  const [addError, setAddError] = useState(null)
+
+  // ── CSV upload state ──────────────────────────────────────────────────────
+  // step: null | 'mapping' | 'done'
+  const [csvStep, setCsvStep] = useState(null)
+  const [csvAccount, setCsvAccount] = useState('')
+  const [csvFile, setCsvFile] = useState(null)
+  const [csvParsed, setCsvParsed] = useState(null)   // { headers, preview, all_rows, detected_format }
+  const [csvMap, setCsvMap] = useState({ date: '', amount: '', description: '', category: '' })
+  const [csvLoading, setCsvLoading] = useState(false)
+  const [csvError, setCsvError] = useState(null)
+  const [csvResult, setCsvResult] = useState(null)   // { imported, skipped_duplicates, errors }
+
+  // ── Load data ─────────────────────────────────────────────────────────────
+  const loadTransactions = (filters = {}) => {
+    setLoading(true)
+    setError(null)
+    const params = {}
+    if (filters.account)  params.account_id  = filters.account
+    if (filters.category) params.category_id = filters.category
+    if (filters.from)     params.date_from   = filters.from
+    if (filters.to)       params.date_to     = filters.to
+    getTransactions(params)
+      .then(setTransactions)
+      .catch(() => setError('Failed to load transactions'))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    Promise.all([getAccounts(), getCategories()])
+      .then(([accs, cats]) => {
+        setAccounts(accs)
+        setCategories(cats)
+        if (accs.length > 0) setNewAccount(String(accs[0].id))
+        if (accs.length > 0) setCsvAccount(String(accs[0].id))
+      })
+      .catch(() => setError('Failed to load reference data'))
+    loadTransactions()
+  }, [])
+
+  // Look-up helpers for display
+  const accountName = (id) => accounts.find((a) => a.id === id)?.name ?? '—'
+  const categoryName = (id) => id ? (categories.find((c) => c.id === id)?.name ?? '—') : '—'
+
+  // ── Filters ───────────────────────────────────────────────────────────────
+  const applyFilters = () =>
+    loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+
+  const clearFilters = () => {
+    setFilterAccount('')
+    setFilterCategory('')
+    setFilterFrom('')
+    setFilterTo('')
+    loadTransactions()
+  }
+
+  // ── Manual add ────────────────────────────────────────────────────────────
+  const handleAdd = async (e) => {
+    e.preventDefault()
+    setAddError(null)
+    try {
+      await createTransaction({
+        date: newDate,
+        amount: parseFloat(newAmount),
+        description: newDesc.trim(),
+        account_id: parseInt(newAccount),
+        category_id: newCategory ? parseInt(newCategory) : null,
+        source: 'manual',
+      })
+      // Reset form
+      setNewDate('')
+      setNewAmount('')
+      setNewDesc('')
+      setNewCategory('')
+      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+    } catch (err) {
+      setAddError(err.response?.data?.detail || 'Could not add transaction')
+    }
+  }
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Delete this transaction?')) return
+    try {
+      await deleteTransaction(id)
+      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+    } catch {
+      setError('Could not delete transaction')
+    }
+  }
+
+  // ── CSV — Step 1: parse ───────────────────────────────────────────────────
+  const handleParseCsv = async (e) => {
+    e.preventDefault()
+    if (!csvFile || !csvAccount) {
+      setCsvError('Choose a file and select an account first')
+      return
+    }
+    setCsvError(null)
+    setCsvLoading(true)
+    try {
+      const result = await parseCsv(csvFile, parseInt(csvAccount))
+      setCsvParsed(result)
+
+      // Pre-populate column mapping from detected format
+      const suggestions = SUGGESTIONS[result.detected_format] ?? { date: '', amount: '', description: '', category: '' }
+      // Only pre-select a column if it actually exists in the headers
+      const safe = (col) => (result.headers.includes(col) ? col : '')
+      setCsvMap({
+        date:        safe(suggestions.date),
+        amount:      safe(suggestions.amount),
+        description: safe(suggestions.description),
+        category:    safe(suggestions.category),
+      })
+      setCsvStep('mapping')
+    } catch (err) {
+      setCsvError(err.response?.data?.detail || 'Could not parse CSV')
+    } finally {
+      setCsvLoading(false)
+    }
+  }
+
+  // ── CSV — Step 2: import ──────────────────────────────────────────────────
+  const handleImportCsv = async () => {
+    if (!csvMap.date || !csvMap.amount || !csvMap.description) {
+      setCsvError('Date, Amount, and Description columns are required')
+      return
+    }
+    setCsvError(null)
+    setCsvLoading(true)
+    try {
+      const result = await importCsv({
+        account_id: parseInt(csvAccount),
+        column_map: {
+          date:        csvMap.date,
+          amount:      csvMap.amount,
+          description: csvMap.description,
+          ...(csvMap.category ? { category: csvMap.category } : {}),
+        },
+        all_rows: csvParsed.all_rows,
+      })
+      setCsvResult(result)
+      setCsvStep('done')
+      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+    } catch (err) {
+      setCsvError(err.response?.data?.detail || 'Could not import CSV')
+    } finally {
+      setCsvLoading(false)
+    }
+  }
+
+  const resetCsv = () => {
+    setCsvStep(null)
+    setCsvFile(null)
+    setCsvParsed(null)
+    setCsvMap({ date: '', amount: '', description: '', category: '' })
+    setCsvError(null)
+    setCsvResult(null)
+  }
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  return (
+    <div className="page">
+      <h1>Transactions</h1>
+
+      {/* ── Filters ── */}
+      <div className="card">
+        <h2>Filters</h2>
+        <div className="form-row">
+          <select value={filterAccount} onChange={(e) => setFilterAccount(e.target.value)}>
+            <option value="">All accounts</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <input type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
+          <input type="date" value={filterTo}   onChange={(e) => setFilterTo(e.target.value)} />
+          <button className="btn-primary" onClick={applyFilters}>Apply</button>
+          <button className="btn-ghost"   onClick={clearFilters}>Clear</button>
+        </div>
+      </div>
+
+      {/* ── Transaction table ── */}
+      <div className="card">
+        <h2>Transactions {transactions.length > 0 && `(${transactions.length})`}</h2>
+        {error && <div className="error">{error}</div>}
+        {loading ? (
+          <p className="empty-msg">Loading…</p>
+        ) : transactions.length === 0 ? (
+          <p className="empty-msg">No transactions found. Add one below or upload a CSV.</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Amount</th>
+                <th>Category</th>
+                <th>Account</th>
+                <th>Source</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {transactions.map((tx) => (
+                <tr key={tx.id}>
+                  <td>{tx.date}</td>
+                  <td>{tx.description}</td>
+                  <td>
+                    <span className={tx.amount < 0 ? 'amount-expense' : 'amount-income'}>
+                      {tx.amount < 0 ? '−' : '+'}{usd(tx.amount)}
+                    </span>
+                  </td>
+                  <td>
+                    {tx.category_id ? (
+                      <span className="badge badge-category">{categoryName(tx.category_id)}</span>
+                    ) : (
+                      <span style={{ color: 'var(--text-light)', fontSize: '0.85rem' }}>—</span>
+                    )}
+                  </td>
+                  <td>{accountName(tx.account_id)}</td>
+                  <td>
+                    <span className={`badge badge-${tx.source === 'csv_upload' ? 'csv' : 'manual'}`}>
+                      {tx.source === 'csv_upload' ? 'CSV' : 'manual'}
+                    </span>
+                  </td>
+                  <td>
+                    <button className="btn-danger" onClick={() => handleDelete(tx.id)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* ── Manual add form ── */}
+      <div className="card">
+        <h2>Add Transaction</h2>
+        {addError && <div className="error">{addError}</div>}
+        <form className="form-row" onSubmit={handleAdd}>
+          <input
+            type="date"
+            value={newDate}
+            onChange={(e) => setNewDate(e.target.value)}
+            required
+          />
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Amount (e.g. -45.00)"
+            value={newAmount}
+            onChange={(e) => setNewAmount(e.target.value)}
+            required
+            style={{ width: '160px' }}
+          />
+          <input
+            type="text"
+            placeholder="Description"
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            required
+            style={{ flex: 1, minWidth: '180px' }}
+          />
+          <select value={newAccount} onChange={(e) => setNewAccount(e.target.value)} required>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
+            <option value="">No category</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <button type="submit" className="btn-primary">Add</button>
+        </form>
+      </div>
+
+      {/* ── CSV upload ── */}
+      <div className="card">
+        <h2>Upload CSV</h2>
+
+        {/* Step indicator */}
+        <div className="csv-steps">
+          <span className={!csvStep || csvStep === null ? 'step-active' : ''}>1. Upload file</span>
+          <span>→</span>
+          <span className={csvStep === 'mapping' ? 'step-active' : ''}>2. Map columns</span>
+          <span>→</span>
+          <span className={csvStep === 'done' ? 'step-active' : ''}>3. Done</span>
+        </div>
+
+        {csvError && <div className="error">{csvError}</div>}
+
+        {/* Step 1 */}
+        {(!csvStep || csvStep === null) && (
+          <form className="form-row" onSubmit={handleParseCsv}>
+            <select
+              value={csvAccount}
+              onChange={(e) => setCsvAccount(e.target.value)}
+              required
+            >
+              <option value="">Select account…</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <input
+              type="file"
+              accept=".csv"
+              onChange={(e) => setCsvFile(e.target.files[0])}
+              required
+            />
+            <button type="submit" className="btn-primary" disabled={csvLoading}>
+              {csvLoading ? 'Reading…' : 'Preview CSV'}
+            </button>
+          </form>
+        )}
+
+        {/* Step 2: column mapping */}
+        {csvStep === 'mapping' && csvParsed && (
+          <div>
+            <p style={{ marginBottom: '0.75rem', fontSize: '0.9rem', color: 'var(--text-light)' }}>
+              Detected format: <strong>{csvParsed.detected_format}</strong>.
+              Match each required field to the correct CSV column, then click Import.
+            </p>
+
+            {/* 5-row preview */}
+            <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
+              <table className="preview-table">
+                <thead>
+                  <tr>{csvParsed.headers.map((h) => <th key={h}>{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {csvParsed.preview.map((row, i) => (
+                    <tr key={i}>
+                      {csvParsed.headers.map((h) => <td key={h}>{row[h] ?? ''}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Column mapping dropdowns */}
+            <div className="col-map-grid">
+              <label>Date column <span style={{ color: 'var(--danger)' }}>*</span></label>
+              <select value={csvMap.date} onChange={(e) => setCsvMap({ ...csvMap, date: e.target.value })} required>
+                <option value="">— select —</option>
+                {csvParsed.headers.map((h) => <option key={h} value={h}>{h}</option>)}
+              </select>
+
+              <label>Amount column <span style={{ color: 'var(--danger)' }}>*</span></label>
+              <select value={csvMap.amount} onChange={(e) => setCsvMap({ ...csvMap, amount: e.target.value })} required>
+                <option value="">— select —</option>
+                {csvParsed.headers.map((h) => <option key={h} value={h}>{h}</option>)}
+              </select>
+
+              <label>Description column <span style={{ color: 'var(--danger)' }}>*</span></label>
+              <select value={csvMap.description} onChange={(e) => setCsvMap({ ...csvMap, description: e.target.value })} required>
+                <option value="">— select —</option>
+                {csvParsed.headers.map((h) => <option key={h} value={h}>{h}</option>)}
+              </select>
+
+              <label>Category column <span style={{ color: 'var(--text-light)', fontWeight: 400 }}>(optional)</span></label>
+              <select value={csvMap.category} onChange={(e) => setCsvMap({ ...csvMap, category: e.target.value })}>
+                <option value="">— skip —</option>
+                {csvParsed.headers.map((h) => <option key={h} value={h}>{h}</option>)}
+              </select>
+            </div>
+
+            <div className="form-row">
+              <button className="btn-ghost" onClick={resetCsv}>Cancel</button>
+              <button className="btn-primary" onClick={handleImportCsv} disabled={csvLoading}>
+                {csvLoading ? 'Importing…' : `Import ${csvParsed.all_rows.length} rows`}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 3: result */}
+        {csvStep === 'done' && csvResult && (
+          <div>
+            <div className="import-result">
+              Imported <strong>{csvResult.imported}</strong> transaction{csvResult.imported !== 1 ? 's' : ''}.
+              {csvResult.skipped_duplicates > 0 && ` ${csvResult.skipped_duplicates} duplicate${csvResult.skipped_duplicates !== 1 ? 's' : ''} skipped.`}
+            </div>
+            {csvResult.errors.length > 0 && (
+              <div className="error">
+                {csvResult.errors.length} row{csvResult.errors.length !== 1 ? 's' : ''} had errors:
+                <ul style={{ marginTop: '0.4rem', paddingLeft: '1.2rem' }}>
+                  {csvResult.errors.map((e, i) => <li key={i}>{e}</li>)}
+                </ul>
+              </div>
+            )}
+            <button className="btn-ghost" onClick={resetCsv}>Upload another file</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
