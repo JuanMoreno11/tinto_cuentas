@@ -76,7 +76,11 @@ def _detect_bofa_header_row(content: str) -> int:
 
 
 def _detect_format(headers: list[str]) -> str:
+    # Chase credit card export: "Transaction Date", "Post Date", "Category", "Memo"
     if "Transaction Date" in headers:
+        return "chase"
+    # Chase checking/savings export: "Posting Date", "Details", "Balance"
+    if "Posting Date" in headers and "Details" in headers:
         return "chase"
     if "Date" in headers and "Running Bal." in headers:
         return "bofa"
@@ -88,8 +92,10 @@ def _parse_csv_content(content: str) -> tuple[list[str], list[dict], str]:
     Parse raw CSV text. Returns (headers, all_rows_as_dicts, detected_format).
     Handles Chase (clean) and BofA (has metadata rows at the top).
     """
-    # Try reading as-is first
-    df = pd.read_csv(io.StringIO(content), dtype=str)
+    # index_col=False prevents pandas from using the first data column as a row
+    # index when data rows have more fields than the header (e.g. Chase exports
+    # with trailing commas), which would otherwise shift all columns left by one.
+    df = pd.read_csv(io.StringIO(content), dtype=str, index_col=False)
     headers = list(df.columns)
     fmt = _detect_format(headers)
 
@@ -97,7 +103,7 @@ def _parse_csv_content(content: str) -> tuple[list[str], list[dict], str]:
         # Could be BofA — try to find the real header row
         try:
             skip = _detect_bofa_header_row(content)
-            df = pd.read_csv(io.StringIO(content), skiprows=skip, dtype=str)
+            df = pd.read_csv(io.StringIO(content), skiprows=skip, dtype=str, index_col=False)
             headers = list(df.columns)
             fmt = _detect_format(headers)
         except ValueError:
@@ -185,7 +191,7 @@ def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
             if not raw_date:
                 errors.append(f"Row {i}: empty date, skipped")
                 continue
-            parsed_date = pd.to_datetime(raw_date, infer_datetime_format=True).date()
+            parsed_date = pd.to_datetime(raw_date).date()
 
             # ── Parse amount ────────────────────────────────────────────────
             raw_amount = str(row.get(amount_col) or "").strip().replace(",", "")

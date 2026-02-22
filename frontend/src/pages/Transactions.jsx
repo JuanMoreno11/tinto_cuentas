@@ -13,10 +13,23 @@ import {
 const usd = (n) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(n))
 
-// Suggested column names per bank format
-const SUGGESTIONS = {
-  chase: { date: 'Transaction Date', amount: 'Amount', description: 'Description', category: 'Category' },
-  bofa:  { date: 'Date',             amount: 'Amount', description: 'Description', category: '' },
+// For each field, try candidate column names in order and pick the first one present.
+// This handles Chase credit card ("Transaction Date") vs Chase checking ("Posting Date").
+const CANDIDATES = {
+  date:        ['Transaction Date', 'Posting Date', 'Date'],
+  amount:      ['Amount'],
+  description: ['Description'],
+  category:    ['Category'],   // Chase credit card has this; checking does not
+}
+
+function suggestMapping(headers) {
+  const pick = (candidates) => candidates.find((c) => headers.includes(c)) ?? ''
+  return {
+    date:        pick(CANDIDATES.date),
+    amount:      pick(CANDIDATES.amount),
+    description: pick(CANDIDATES.description),
+    category:    pick(CANDIDATES.category),
+  }
 }
 
 export default function Transactions() {
@@ -142,16 +155,8 @@ export default function Transactions() {
       const result = await parseCsv(csvFile, parseInt(csvAccount))
       setCsvParsed(result)
 
-      // Pre-populate column mapping from detected format
-      const suggestions = SUGGESTIONS[result.detected_format] ?? { date: '', amount: '', description: '', category: '' }
-      // Only pre-select a column if it actually exists in the headers
-      const safe = (col) => (result.headers.includes(col) ? col : '')
-      setCsvMap({
-        date:        safe(suggestions.date),
-        amount:      safe(suggestions.amount),
-        description: safe(suggestions.description),
-        category:    safe(suggestions.category),
-      })
+      // Pre-populate column mapping by trying candidate names against actual headers
+      setCsvMap(suggestMapping(result.headers))
       setCsvStep('mapping')
     } catch (err) {
       setCsvError(err.response?.data?.detail || 'Could not parse CSV')
