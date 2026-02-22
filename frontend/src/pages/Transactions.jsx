@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react'
 import {
   getTransactions,
   deleteTransaction,
+  bulkDeleteTransactions,
+  getCsvBatches,
+  deleteCsvBatch,
   getAccounts,
   getCategories,
   parseCsv,
@@ -45,6 +48,9 @@ export default function Transactions() {
   const [filterFrom, setFilterFrom] = useState('')
   const [filterTo, setFilterTo] = useState('')
 
+  // ── CSV batch history ─────────────────────────────────────────────────────
+  const [batches, setBatches] = useState([])
+
   // ── CSV upload state ──────────────────────────────────────────────────────
   // step: null | 'mapping' | 'done'
   const [csvStep, setCsvStep] = useState(null)
@@ -71,6 +77,8 @@ export default function Transactions() {
       .finally(() => setLoading(false))
   }
 
+  const loadBatches = () => getCsvBatches().then(setBatches).catch(() => {})
+
   useEffect(() => {
     Promise.all([getAccounts(), getCategories()])
       .then(([accs, cats]) => {
@@ -80,6 +88,7 @@ export default function Transactions() {
       })
       .catch(() => setError('Failed to load reference data'))
     loadTransactions()
+    loadBatches()
   }, [])
 
   // Look-up helpers for display
@@ -147,14 +156,48 @@ export default function Transactions() {
           ...(csvMap.category ? { category: csvMap.category } : {}),
         },
         all_rows: csvParsed.all_rows,
+        filename: csvFile?.name ?? '',
       })
       setCsvResult(result)
       setCsvStep('done')
       loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+      loadBatches()
     } catch (err) {
       setCsvError(err.response?.data?.detail || 'Could not import CSV')
     } finally {
       setCsvLoading(false)
+    }
+  }
+
+  // ── Bulk delete ───────────────────────────────────────────────────────────
+  const handleBulkDelete = async ({ label, params }) => {
+    const count = transactions.length
+    const msg = label === 'filtered'
+      ? `Delete ${count} transaction${count !== 1 ? 's' : ''} matching current filters? This cannot be undone.`
+      : label === 'csv'
+      ? `Delete ALL CSV-imported transactions? Manually entered transactions will be kept. This cannot be undone.`
+      : `Delete ALL transactions? This cannot be undone.`
+
+    if (!window.confirm(msg)) return
+    try {
+      const result = await bulkDeleteTransactions(params)
+      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+      window.alert(`Deleted ${result.deleted} transaction${result.deleted !== 1 ? 's' : ''}.`)
+    } catch {
+      setError('Bulk delete failed')
+    }
+  }
+
+  const handleDeleteBatch = async (batch) => {
+    if (!window.confirm(
+      `Delete "${batch.filename}" (${batch.transaction_count} transaction${batch.transaction_count !== 1 ? 's' : ''})? This cannot be undone.`
+    )) return
+    try {
+      await deleteCsvBatch(batch.id)
+      loadBatches()
+      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+    } catch {
+      setError('Could not delete batch')
     }
   }
 
@@ -292,6 +335,41 @@ export default function Transactions() {
         )}
       </div>
 
+      {/* ── CSV Upload History ── */}
+      <div className="card">
+        <h2>CSV Upload History</h2>
+        {batches.length === 0 ? (
+          <p className="empty-msg">No CSV files uploaded yet.</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Account</th>
+                <th>Uploaded</th>
+                <th>Transactions</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.filename}</td>
+                  <td>{b.account_name}</td>
+                  <td>{new Date(b.uploaded_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</td>
+                  <td>{b.transaction_count}</td>
+                  <td>
+                    <button className="btn-danger" onClick={() => handleDeleteBatch(b)}>
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
       {/* ── Filters ── */}
       <div className="card">
         <h2>Filters</h2>
@@ -317,7 +395,41 @@ export default function Transactions() {
 
       {/* ── Transaction table ── */}
       <div className="card">
-        <h2>Transactions {transactions.length > 0 && `(${transactions.length})`}</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+          <h2 style={{ margin: 0 }}>Transactions {transactions.length > 0 && `(${transactions.length})`}</h2>
+
+          {/* Bulk delete buttons — only shown when there's something to delete */}
+          {transactions.length > 0 && (
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                className="btn-danger"
+                onClick={() => handleBulkDelete({
+                  label: 'filtered',
+                  params: {
+                    ...(filterAccount  && { account_id:  filterAccount }),
+                    ...(filterCategory && { category_id: filterCategory }),
+                    ...(filterFrom     && { date_from:   filterFrom }),
+                    ...(filterTo       && { date_to:     filterTo }),
+                  },
+                })}
+              >
+                Delete filtered ({transactions.length})
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => handleBulkDelete({ label: 'csv', params: { source: 'csv_upload' } })}
+              >
+                Delete all CSV imports
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => handleBulkDelete({ label: 'all', params: {} })}
+              >
+                Delete all
+              </button>
+            </div>
+          )}
+        </div>
         {error && <div className="error">{error}</div>}
         {loading ? (
           <p className="empty-msg">Loading…</p>

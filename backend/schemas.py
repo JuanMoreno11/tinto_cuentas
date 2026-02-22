@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from datetime import date
+from datetime import date, datetime
 from typing import Optional, Any
 
 
@@ -114,9 +114,55 @@ class CsvImportRequest(BaseModel):
     # Maps our field names to CSV column names, e.g. {"date": "Transaction Date", ...}
     column_map: dict[str, str]
     all_rows: list[dict[str, Any]]
+    # Original filename sent from the frontend so we can record it in the batch
+    filename: str = ""
 
 
 class CsvImportResult(BaseModel):
     imported: int
     skipped_duplicates: int
     errors: list[str]
+
+
+class CsvUploadBatchInfo(BaseModel):
+    id: int
+    account_id: int
+    account_name: str
+    filename: str
+    uploaded_at: datetime
+    transaction_count: int
+
+
+# ── Budget Targets ─────────────────────────────────────────────────────────────
+
+class BudgetTargetCreate(BaseModel):
+    category_id: int
+    monthly_target: float
+    month: str  # "YYYY-MM"
+
+
+class BudgetTarget(BaseModel):
+    id: int
+    category_id: int
+    category_name: str
+    monthly_target: float
+    month: str
+
+    model_config = {"from_attributes": True}
+
+
+# ── Spending ───────────────────────────────────────────────────────────────────
+
+class SpendingSummaryItem(BaseModel):
+    # budget_id is included so the UI can call DELETE /budgets/{id} to clear a target
+    budget_id: Optional[int] = None
+    category_id: Optional[int] = None
+    category_name: str
+    # total_spent is always positive (absolute value of negative transactions)
+    total_spent: float
+    budget_target: Optional[float] = None
+
+
+class MonthlyTotal(BaseModel):
+    month: str  # "YYYY-MM"
+    total_spent: float

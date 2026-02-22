@@ -1,5 +1,5 @@
 import io
-from datetime import date as date_type
+from datetime import date as date_type, datetime
 from typing import Optional
 
 import pandas as pd
@@ -48,6 +48,37 @@ def create_transaction(body: schemas.TransactionCreate, db: Session = Depends(ge
     db.commit()
     db.refresh(tx)
     return tx
+
+
+@router.delete("", status_code=200)
+def bulk_delete_transactions(
+    account_id: Optional[int] = None,
+    category_id: Optional[int] = None,
+    date_from: Optional[date_type] = None,
+    date_to: Optional[date_type] = None,
+    source: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Bulk delete transactions. Accepts the same optional filters as GET.
+    Returns the number of rows deleted.
+    With no filters: deletes ALL transactions.
+    """
+    query = db.query(models.Transaction)
+    if account_id is not None:
+        query = query.filter(models.Transaction.account_id == account_id)
+    if category_id is not None:
+        query = query.filter(models.Transaction.category_id == category_id)
+    if date_from is not None:
+        query = query.filter(models.Transaction.date >= date_from)
+    if date_to is not None:
+        query = query.filter(models.Transaction.date <= date_to)
+    if source is not None:
+        query = query.filter(models.Transaction.source == source)
+    count = query.count()
+    query.delete(synchronize_session=False)
+    db.commit()
+    return {"deleted": count}
 
 
 @router.delete("/{transaction_id}", status_code=204)
@@ -239,6 +270,7 @@ def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
                 category_id=category_id,
                 account_id=body.account_id,
                 source="csv_upload",
+                # batch_id assigned below after the batch record is created
             )
             db.add(tx)
             imported += 1
@@ -246,9 +278,64 @@ def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
         except Exception as e:
             errors.append(f"Row {i}: {e}")
 
+    # ── Create batch record and link transactions ────────────────────────────
+    if imported > 0:
+        batch = models.CsvUploadBatch(
+            account_id=body.account_id,
+            filename=body.filename or "unknown.csv",
+            uploaded_at=datetime.utcnow(),
+            transaction_count=imported,
+        )
+        db.add(batch)
+        db.flush()  # get batch.id before the full commit
+
+        # Link newly inserted transactions (no batch_id yet) to this batch
+        db.query(models.Transaction).filter(
+            models.Transaction.account_id == body.account_id,
+            models.Transaction.source == "csv_upload",
+            models.Transaction.batch_id.is_(None),
+        ).update({"batch_id": batch.id}, synchronize_session=False)
+
     db.commit()
     return schemas.CsvImportResult(
         imported=imported,
         skipped_duplicates=skipped_duplicates,
         errors=errors,
     )
+
+
+# ── CSV Batch endpoints ─────────────────────────────────────────────────────────
+
+@router.get("/csv/batches", response_model=list[schemas.CsvUploadBatchInfo])
+def list_csv_batches(db: Session = Depends(get_db)):
+    """List all CSV upload batches, newest first."""
+    rows = (
+        db.query(models.CsvUploadBatch, models.Account.name)
+        .join(models.Account, models.CsvUploadBatch.account_id == models.Account.id)
+        .order_by(models.CsvUploadBatch.uploaded_at.desc())
+        .all()
+    )
+    return [
+        schemas.CsvUploadBatchInfo(
+            id=batch.id,
+            account_id=batch.account_id,
+            account_name=acc_name,
+            filename=batch.filename,
+            uploaded_at=batch.uploaded_at,
+            transaction_count=batch.transaction_count,
+        )
+        for batch, acc_name in rows
+    ]
+
+
+@router.delete("/csv/batches/{batch_id}", status_code=204)
+def delete_csv_batch(batch_id: int, db: Session = Depends(get_db)):
+    """Delete a CSV upload batch and all transactions linked to it."""
+    batch = db.query(models.CsvUploadBatch).filter(models.CsvUploadBatch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    db.query(models.Transaction).filter(
+        models.Transaction.batch_id == batch_id
+    ).delete(synchronize_session=False)
+    db.delete(batch)
+    db.commit()

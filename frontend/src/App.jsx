@@ -7,6 +7,7 @@ import Accounts from './pages/Accounts'
 import Snapshots from './pages/Snapshots'
 import Transactions from './pages/Transactions'
 import Categories from './pages/Categories'
+import Budget from './pages/Budget'
 
 export default function App() {
   // Lazy initializer: reads localStorage once on mount instead of every render
@@ -39,6 +40,7 @@ export default function App() {
           <Route path="/snapshots" element={<Snapshots />} />
           <Route path="/transactions" element={<Transactions />} />
           <Route path="/categories" element={<Categories />} />
+          <Route path="/budget" element={<Budget />} />
           {/* Catch-all: redirect unknown URLs to dashboard */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

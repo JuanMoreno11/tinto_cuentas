@@ -16,6 +16,7 @@ export default function NavBar({ currentUser, onSwitchUser }) {
         <NavLink to="/accounts">Add Accounts</NavLink>
         <NavLink to="/snapshots">Snapshots</NavLink>
         <NavLink to="/transactions">Transactions Summary</NavLink>
+        <NavLink to="/budget">Budget</NavLink>
         <NavLink to="/categories">Categories</NavLink>
       </div>
 

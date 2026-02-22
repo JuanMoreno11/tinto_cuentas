@@ -1,20 +1,37 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import models
 from database import engine, Base, SessionLocal
-from routers import accounts, snapshots, categories, transactions
+from routers import accounts, snapshots, categories, transactions, budget
+
+from sqlalchemy import inspect, text
 
 # Create all DB tables on startup (safe to run multiple times — no-op if tables exist)
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="Tinto y Cuentas API", version="2.0.0")
+# ── Column migration ───────────────────────────────────────────────────────────
+# create_all won't ALTER existing tables, so we manually add new columns if missing.
+with engine.connect() as _conn:
+    _existing = [c["name"] for c in inspect(engine).get_columns("transactions")]
+    if "batch_id" not in _existing:
+        _conn.execute(text(
+            "ALTER TABLE transactions ADD COLUMN batch_id INTEGER REFERENCES csv_upload_batches(id)"
+        ))
+        _conn.commit()
 
-# Allow the Vite dev server (port 5173) to call this API.
-# In production this will be tightened to the real domain.
+app = FastAPI(title="Tinto y Cuentas API", version="3.0.0")
+
+# ALLOWED_ORIGINS controls which frontend origins can call this API.
+# Defaults to localhost:5173 for local dev. Set it in production to your real domain.
+# Multiple origins: comma-separated, e.g. "https://example.com,https://www.example.com"
+origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -23,6 +40,7 @@ app.include_router(accounts.router)
 app.include_router(snapshots.router)
 app.include_router(categories.router)
 app.include_router(transactions.router)
+app.include_router(budget.router)
 
 
 # ── Category seeder ────────────────────────────────────────────────────────────

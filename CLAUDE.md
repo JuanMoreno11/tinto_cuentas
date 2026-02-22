@@ -43,7 +43,8 @@ finance-app/
 │   │   └── budget.py
 │   ├── schemas.py            # Pydantic models
 │   ├── crud.py               # DB operations
-│   └── requirements.txt
+│   ├── pyproject.toml        # uv dependencies (replaces requirements.txt)
+│   └── uv.lock               # pinned dependency versions (auto-generated)
 ├── frontend/
 │   ├── src/
 │   │   ├── pages/
@@ -173,10 +174,17 @@ ALLOWED_ORIGINS=   # e.g. http://localhost:5173 for dev
 ### Starting the backend
 ```bash
 cd backend
-uv venv                             # first time only — creates .venv/
-uv pip install -r requirements.txt  # first time only
+uv sync                 # first time only — creates .venv/ and installs deps from uv.lock
 source .venv/bin/activate
 uvicorn main:app --reload
+```
+
+### Adding/updating backend dependencies
+```bash
+cd backend
+uv add <package>        # adds to pyproject.toml and updates uv.lock
+uv remove <package>     # removes from pyproject.toml and updates uv.lock
+uv sync                 # re-syncs the venv after manual pyproject.toml edits
 ```
 
 ### Starting the frontend

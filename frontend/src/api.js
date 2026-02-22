@@ -60,6 +60,18 @@ export const createTransaction = (data) =>
 export const deleteTransaction = (id) =>
   api.delete(`/transactions/${id}`)
 
+// Bulk delete — pass the same filter params as getTransactions.
+// No params = delete everything. Returns { deleted: N }.
+export const bulkDeleteTransactions = (params = {}) =>
+  api.delete('/transactions', { params }).then((r) => r.data)
+
+// CSV batches — list all uploads and delete a specific one
+export const getCsvBatches = () =>
+  api.get('/transactions/csv/batches').then((r) => r.data)
+
+export const deleteCsvBatch = (id) =>
+  api.delete(`/transactions/csv/batches/${id}`)
+
 // CSV: parse uses multipart (file upload), import uses JSON
 export const parseCsv = (file, accountId) => {
   const form = new FormData()
@@ -70,3 +82,25 @@ export const parseCsv = (file, accountId) => {
 
 export const importCsv = (data) =>
   api.post('/transactions/csv/import', data).then((r) => r.data)
+
+// ── Budgets ────────────────────────────────────────────────────────────────────
+
+export const getBudgets = (month) =>
+  api.get('/budgets', { params: { month } }).then((r) => r.data)
+
+// Creates or updates (upserts) a budget target for a category + month
+export const setBudget = (data) =>
+  api.post('/budgets', data).then((r) => r.data)
+
+export const deleteBudget = (id) =>
+  api.delete(`/budgets/${id}`)
+
+// ── Spending ───────────────────────────────────────────────────────────────────
+
+// Returns spending by category for a month, with budget targets overlaid
+export const getSpendingSummary = (month) =>
+  api.get('/spending/summary', { params: { month } }).then((r) => r.data)
+
+// Returns total expense spending per month for the last N months
+export const getMonthlySpending = (months = 6) =>
+  api.get('/spending/monthly', { params: { months } }).then((r) => r.data)
