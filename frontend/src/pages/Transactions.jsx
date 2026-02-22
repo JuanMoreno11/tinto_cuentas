@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import {
   getTransactions,
-  createTransaction,
   deleteTransaction,
   getAccounts,
   getCategories,
@@ -46,14 +45,6 @@ export default function Transactions() {
   const [filterFrom, setFilterFrom] = useState('')
   const [filterTo, setFilterTo] = useState('')
 
-  // ── Manual add form ───────────────────────────────────────────────────────
-  const [newDate, setNewDate] = useState('')
-  const [newAmount, setNewAmount] = useState('')
-  const [newDesc, setNewDesc] = useState('')
-  const [newAccount, setNewAccount] = useState('')
-  const [newCategory, setNewCategory] = useState('')
-  const [addError, setAddError] = useState(null)
-
   // ── CSV upload state ──────────────────────────────────────────────────────
   // step: null | 'mapping' | 'done'
   const [csvStep, setCsvStep] = useState(null)
@@ -85,7 +76,6 @@ export default function Transactions() {
       .then(([accs, cats]) => {
         setAccounts(accs)
         setCategories(cats)
-        if (accs.length > 0) setNewAccount(String(accs[0].id))
         if (accs.length > 0) setCsvAccount(String(accs[0].id))
       })
       .catch(() => setError('Failed to load reference data'))
@@ -106,30 +96,6 @@ export default function Transactions() {
     setFilterFrom('')
     setFilterTo('')
     loadTransactions()
-  }
-
-  // ── Manual add ────────────────────────────────────────────────────────────
-  const handleAdd = async (e) => {
-    e.preventDefault()
-    setAddError(null)
-    try {
-      await createTransaction({
-        date: newDate,
-        amount: parseFloat(newAmount),
-        description: newDesc.trim(),
-        account_id: parseInt(newAccount),
-        category_id: newCategory ? parseInt(newCategory) : null,
-        source: 'manual',
-      })
-      // Reset form
-      setNewDate('')
-      setNewAmount('')
-      setNewDesc('')
-      setNewCategory('')
-      loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
-    } catch (err) {
-      setAddError(err.response?.data?.detail || 'Could not add transaction')
-    }
   }
 
   const handleDelete = async (id) => {
@@ -154,8 +120,6 @@ export default function Transactions() {
     try {
       const result = await parseCsv(csvFile, parseInt(csvAccount))
       setCsvParsed(result)
-
-      // Pre-populate column mapping by trying candidate names against actual headers
       setCsvMap(suggestMapping(result.headers))
       setCsvStep('mapping')
     } catch (err) {
@@ -206,127 +170,7 @@ export default function Transactions() {
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <div className="page">
-      <h1>Transactions</h1>
-
-      {/* ── Filters ── */}
-      <div className="card">
-        <h2>Filters</h2>
-        <div className="form-row">
-          <select value={filterAccount} onChange={(e) => setFilterAccount(e.target.value)}>
-            <option value="">All accounts</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>{a.name}</option>
-            ))}
-          </select>
-          <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          <input type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
-          <input type="date" value={filterTo}   onChange={(e) => setFilterTo(e.target.value)} />
-          <button className="btn-primary" onClick={applyFilters}>Apply</button>
-          <button className="btn-ghost"   onClick={clearFilters}>Clear</button>
-        </div>
-      </div>
-
-      {/* ── Transaction table ── */}
-      <div className="card">
-        <h2>Transactions {transactions.length > 0 && `(${transactions.length})`}</h2>
-        {error && <div className="error">{error}</div>}
-        {loading ? (
-          <p className="empty-msg">Loading…</p>
-        ) : transactions.length === 0 ? (
-          <p className="empty-msg">No transactions found. Add one below or upload a CSV.</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Description</th>
-                <th>Amount</th>
-                <th>Category</th>
-                <th>Account</th>
-                <th>Source</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {transactions.map((tx) => (
-                <tr key={tx.id}>
-                  <td>{tx.date}</td>
-                  <td>{tx.description}</td>
-                  <td>
-                    <span className={tx.amount < 0 ? 'amount-expense' : 'amount-income'}>
-                      {tx.amount < 0 ? '−' : '+'}{usd(tx.amount)}
-                    </span>
-                  </td>
-                  <td>
-                    {tx.category_id ? (
-                      <span className="badge badge-category">{categoryName(tx.category_id)}</span>
-                    ) : (
-                      <span style={{ color: 'var(--text-light)', fontSize: '0.85rem' }}>—</span>
-                    )}
-                  </td>
-                  <td>{accountName(tx.account_id)}</td>
-                  <td>
-                    <span className={`badge badge-${tx.source === 'csv_upload' ? 'csv' : 'manual'}`}>
-                      {tx.source === 'csv_upload' ? 'CSV' : 'manual'}
-                    </span>
-                  </td>
-                  <td>
-                    <button className="btn-danger" onClick={() => handleDelete(tx.id)}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* ── Manual add form ── */}
-      <div className="card">
-        <h2>Add Transaction</h2>
-        {addError && <div className="error">{addError}</div>}
-        <form className="form-row" onSubmit={handleAdd}>
-          <input
-            type="date"
-            value={newDate}
-            onChange={(e) => setNewDate(e.target.value)}
-            required
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="Amount (e.g. -45.00)"
-            value={newAmount}
-            onChange={(e) => setNewAmount(e.target.value)}
-            required
-            style={{ width: '160px' }}
-          />
-          <input
-            type="text"
-            placeholder="Description"
-            value={newDesc}
-            onChange={(e) => setNewDesc(e.target.value)}
-            required
-            style={{ flex: 1, minWidth: '180px' }}
-          />
-          <select value={newAccount} onChange={(e) => setNewAccount(e.target.value)} required>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>{a.name}</option>
-            ))}
-          </select>
-          <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
-            <option value="">No category</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          <button type="submit" className="btn-primary">Add</button>
-        </form>
-      </div>
+      <h1>Transactions Summary</h1>
 
       {/* ── CSV upload ── */}
       <div className="card">
@@ -444,6 +288,85 @@ export default function Transactions() {
               </div>
             )}
             <button className="btn-ghost" onClick={resetCsv}>Upload another file</button>
+          </div>
+        )}
+      </div>
+
+      {/* ── Filters ── */}
+      <div className="card">
+        <h2>Filters</h2>
+        <div className="form-row">
+          <select value={filterAccount} onChange={(e) => setFilterAccount(e.target.value)}>
+            <option value="">All accounts</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <input type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
+          <input type="date" value={filterTo}   onChange={(e) => setFilterTo(e.target.value)} />
+          <button className="btn-primary" onClick={applyFilters}>Apply</button>
+          <button className="btn-ghost"   onClick={clearFilters}>Clear</button>
+        </div>
+      </div>
+
+      {/* ── Transaction table ── */}
+      <div className="card">
+        <h2>Transactions {transactions.length > 0 && `(${transactions.length})`}</h2>
+        {error && <div className="error">{error}</div>}
+        {loading ? (
+          <p className="empty-msg">Loading…</p>
+        ) : transactions.length === 0 ? (
+          <p className="empty-msg">No transactions found. Upload a CSV to get started.</p>
+        ) : (
+          <div style={{ maxHeight: '420px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '6px' }}>
+            <table className="table" style={{ marginBottom: 0 }}>
+              <thead style={{ position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
+                <tr>
+                  <th>Date</th>
+                  <th>Description</th>
+                  <th>Amount</th>
+                  <th>Category</th>
+                  <th>Account</th>
+                  <th>Source</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {transactions.map((tx) => (
+                  <tr key={tx.id}>
+                    <td>{tx.date}</td>
+                    <td>{tx.description}</td>
+                    <td>
+                      <span className={tx.amount < 0 ? 'amount-expense' : 'amount-income'}>
+                        {tx.amount < 0 ? '−' : '+'}{usd(tx.amount)}
+                      </span>
+                    </td>
+                    <td>
+                      {tx.category_id ? (
+                        <span className="badge badge-category">{categoryName(tx.category_id)}</span>
+                      ) : (
+                        <span style={{ color: 'var(--text-light)', fontSize: '0.85rem' }}>—</span>
+                      )}
+                    </td>
+                    <td>{accountName(tx.account_id)}</td>
+                    <td>
+                      <span className={`badge badge-${tx.source === 'csv_upload' ? 'csv' : 'manual'}`}>
+                        {tx.source === 'csv_upload' ? 'CSV' : 'manual'}
+                      </span>
+                    </td>
+                    <td>
+                      <button className="btn-danger" onClick={() => handleDelete(tx.id)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

@@ -194,21 +194,23 @@ npm run dev
 
 ## Current Status
 
-- [x] Roadmap planned (V1–V4) — see `docs/architecture/` for Mermaid diagrams per version
+- [x] Roadmap planned (V1–V5) — see `docs/architecture/` for Mermaid diagrams per version
 - [x] V1 scaffold — complete (accounts CRUD, balance snapshots, net worth chart, user selector)
+- [x] V2 — complete (transactions, CSV upload, categories)
 
 ## Users
 - **Juan** (husband)
 - **Eme** (wife)
 - V1: no auth, just a "who are you?" selector stored in localStorage
-- V4: replace with proper JWT login
+- V5: replace with proper JWT login
 
 ## Version Roadmap Summary
 | Version | Theme | Key additions |
 |---|---|---|
 | V1 | Local & running | Accounts, balance snapshots, net worth chart, user selector |
-| V2 | Track spending | Transactions, CSV upload (Chase + BofA), manual entry |
-| V3 | Budgets + deploy | Budget tracking, spending charts, Railway deploy, WhatsApp summary (manual) |
-| V4 | Production ready | JWT auth, Docker, scheduled WhatsApp, PostgreSQL option |
+| V2 | Track spending | Transactions, CSV upload (Chase + BofA), categories |
+| V3 | Budgets + deploy | Budget tracking, spending charts, Railway deploy, CORS env var |
+| V4 | Spending intelligence | Active-only categories, spending % by month, merchant insights |
+| V5 | Production ready | JWT auth, Docker, WhatsApp (manual + scheduled), PostgreSQL option |
 
 See `docs/architecture/` for detailed Mermaid diagrams of each version.

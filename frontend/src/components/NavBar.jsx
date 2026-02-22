@@ -8,14 +8,14 @@ export default function NavBar({ currentUser, onSwitchUser }) {
   return (
     <nav className="navbar">
       <div className="navbar-brand">
-        <NavLink to="/">Tinto y Cuentas</NavLink>
+        <NavLink to="/">Tintos y Cuentas</NavLink>
       </div>
 
       <div className="navbar-links">
         <NavLink to="/" end>Dashboard</NavLink>
-        <NavLink to="/accounts">Accounts</NavLink>
+        <NavLink to="/accounts">Add Accounts</NavLink>
         <NavLink to="/snapshots">Snapshots</NavLink>
-        <NavLink to="/transactions">Transactions</NavLink>
+        <NavLink to="/transactions">Transactions Summary</NavLink>
         <NavLink to="/categories">Categories</NavLink>
       </div>
 
