@@ -46,6 +46,7 @@ app.include_router(budget.router)
 # ── Category seeder ────────────────────────────────────────────────────────────
 
 PREDEFINED_CATEGORIES = [
+    "Credit Card Payment",  # Inter-account transfer — excluded from spending charts
     "Dining",
     "Entertainment",
     "Groceries",

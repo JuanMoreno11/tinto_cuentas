@@ -166,3 +166,14 @@ class SpendingSummaryItem(BaseModel):
 class MonthlyTotal(BaseModel):
     month: str  # "YYYY-MM"
     total_spent: float
+
+
+class IncomeByDescription(BaseModel):
+    description: str
+    total_income: float  # always positive (sum of positive-amount transactions)
+
+
+class MonthlyCashFlow(BaseModel):
+    month: str       # "YYYY-MM"
+    total_spent: float   # always positive (abs of expenses)
+    total_income: float  # always positive (sum of income)

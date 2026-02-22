@@ -205,6 +205,25 @@ npm run dev
 - [x] Roadmap planned (V1–V5) — see `docs/architecture/` for Mermaid diagrams per version
 - [x] V1 scaffold — complete (accounts CRUD, balance snapshots, net worth chart, user selector)
 - [x] V2 — complete (transactions, CSV upload, categories)
+- [x] V3 — complete (budget tracking, spending charts, Railway deploy, CORS env var)
+- [~] V4 — in progress (see V4 additions below)
+
+## V4 Additions (in progress)
+
+### Dashboard
+- Spending/Income tabbed card: "Spending" tab shows pie by category; "Income" tab shows horizontal bar chart grouped by description, both share a month picker
+- Cash Flow line chart: spending (red) vs income (green) over last 6 months, replaces the old monthly spending bar chart
+- Income is filtered to non-credit-card accounts only (positive CC amounts are payment credits, not income)
+
+### Transactions filters
+- Amount filter: mode selector (Any / Over / Under / Between) + number input(s); filters by absolute value so it applies to both expenses and income
+- Type filter: All / Expenses only / Income only
+- Category filter now includes "Uncategorized" option (filters WHERE category_id IS NULL)
+
+### Credit card payment double-counting fix
+- "Credit Card Payment" added as a predefined category, excluded from all spending charts (same as Income/Savings Transfer/Investment)
+- CSV import auto-tags transactions matching "payment ... card ending in" pattern as "Credit Card Payment" — no manual work needed
+- Income endpoints exclude credit_card account types at the query level
 
 ## Users
 - **Juan** (husband)

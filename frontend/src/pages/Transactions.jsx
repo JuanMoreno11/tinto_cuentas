@@ -47,6 +47,12 @@ export default function Transactions() {
   const [filterCategory, setFilterCategory] = useState('')
   const [filterFrom, setFilterFrom] = useState('')
   const [filterTo, setFilterTo] = useState('')
+  // Amount filter: mode is '' (any) | 'over' | 'under' | 'between'
+  const [filterAmountMode, setFilterAmountMode] = useState('')
+  const [filterAmountMin, setFilterAmountMin] = useState('')
+  const [filterAmountMax, setFilterAmountMax] = useState('')
+  // Type filter: '' (all) | 'income' | 'expenses'
+  const [filterType, setFilterType] = useState('')
 
   // ── CSV batch history ─────────────────────────────────────────────────────
   const [batches, setBatches] = useState([])
@@ -67,10 +73,19 @@ export default function Transactions() {
     setLoading(true)
     setError(null)
     const params = {}
-    if (filters.account)  params.account_id  = filters.account
-    if (filters.category) params.category_id = filters.category
-    if (filters.from)     params.date_from   = filters.from
-    if (filters.to)       params.date_to     = filters.to
+    if (filters.account)                         params.account_id    = filters.account
+    if (filters.category === 'uncategorized')   params.uncategorized = true
+    else if (filters.category)                  params.category_id   = filters.category
+    if (filters.from)             params.date_from         = filters.from
+    if (filters.to)               params.date_to           = filters.to
+    if (filters.type)             params.transaction_type  = filters.type
+    // Amount min/max depend on mode
+    if (filters.amountMode === 'over'  && filters.amountMin) params.amount_min = filters.amountMin
+    if (filters.amountMode === 'under' && filters.amountMax) params.amount_max = filters.amountMax
+    if (filters.amountMode === 'between') {
+      if (filters.amountMin) params.amount_min = filters.amountMin
+      if (filters.amountMax) params.amount_max = filters.amountMax
+    }
     getTransactions(params)
       .then(setTransactions)
       .catch(() => setError('Failed to load transactions'))
@@ -97,13 +112,26 @@ export default function Transactions() {
 
   // ── Filters ───────────────────────────────────────────────────────────────
   const applyFilters = () =>
-    loadTransactions({ account: filterAccount, category: filterCategory, from: filterFrom, to: filterTo })
+    loadTransactions({
+      account: filterAccount,
+      category: filterCategory,
+      from: filterFrom,
+      to: filterTo,
+      type: filterType,
+      amountMode: filterAmountMode,
+      amountMin: filterAmountMin,
+      amountMax: filterAmountMax,
+    })
 
   const clearFilters = () => {
     setFilterAccount('')
     setFilterCategory('')
     setFilterFrom('')
     setFilterTo('')
+    setFilterType('')
+    setFilterAmountMode('')
+    setFilterAmountMin('')
+    setFilterAmountMax('')
     loadTransactions()
   }
 
@@ -373,7 +401,9 @@ export default function Transactions() {
       {/* ── Filters ── */}
       <div className="card">
         <h2>Filters</h2>
-        <div className="form-row">
+
+        {/* Row 1: account, category, date range */}
+        <div className="form-row" style={{ marginBottom: '8px' }}>
           <select value={filterAccount} onChange={(e) => setFilterAccount(e.target.value)}>
             <option value="">All accounts</option>
             {accounts.map((a) => (
@@ -382,12 +412,79 @@ export default function Transactions() {
           </select>
           <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
             <option value="">All categories</option>
+            <option value="uncategorized">Uncategorized</option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
           <input type="date" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
           <input type="date" value={filterTo}   onChange={(e) => setFilterTo(e.target.value)} />
+        </div>
+
+        {/* Row 2: type filter + amount filter */}
+        <div className="form-row">
+          {/* Income vs expenses */}
+          <select value={filterType} onChange={(e) => setFilterType(e.target.value)}>
+            <option value="">All types</option>
+            <option value="expenses">Expenses only</option>
+            <option value="income">Income only</option>
+          </select>
+
+          {/* Amount filter — absolute value, so it applies to both income and expenses */}
+          <select value={filterAmountMode} onChange={(e) => setFilterAmountMode(e.target.value)}>
+            <option value="">Any amount</option>
+            <option value="over">Over</option>
+            <option value="under">Under</option>
+            <option value="between">Between</option>
+          </select>
+
+          {/* Show relevant number inputs based on mode */}
+          {filterAmountMode === 'over' && (
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Min $"
+              value={filterAmountMin}
+              onChange={(e) => setFilterAmountMin(e.target.value)}
+              style={{ width: '100px' }}
+            />
+          )}
+          {filterAmountMode === 'under' && (
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Max $"
+              value={filterAmountMax}
+              onChange={(e) => setFilterAmountMax(e.target.value)}
+              style={{ width: '100px' }}
+            />
+          )}
+          {filterAmountMode === 'between' && (
+            <>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Min $"
+                value={filterAmountMin}
+                onChange={(e) => setFilterAmountMin(e.target.value)}
+                style={{ width: '90px' }}
+              />
+              <span style={{ alignSelf: 'center', color: 'var(--text-light)' }}>–</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Max $"
+                value={filterAmountMax}
+                onChange={(e) => setFilterAmountMax(e.target.value)}
+                style={{ width: '90px' }}
+              />
+            </>
+          )}
+
           <button className="btn-primary" onClick={applyFilters}>Apply</button>
           <button className="btn-ghost"   onClick={clearFilters}>Clear</button>
         </div>

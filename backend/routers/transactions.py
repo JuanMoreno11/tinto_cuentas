@@ -4,6 +4,7 @@ from typing import Optional
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
 import models
@@ -21,17 +22,34 @@ def list_transactions(
     category_id: Optional[int] = None,
     date_from: Optional[date_type] = None,
     date_to: Optional[date_type] = None,
+    # Absolute-value amount filters (apply to both income and expenses)
+    amount_min: Optional[float] = None,
+    amount_max: Optional[float] = None,
+    # "income" → only positive amounts; "expenses" → only negative amounts
+    transaction_type: Optional[str] = None,
+    # When True, return only transactions with no category assigned
+    uncategorized: Optional[bool] = None,
     db: Session = Depends(get_db),
 ):
     query = db.query(models.Transaction)
     if account_id is not None:
         query = query.filter(models.Transaction.account_id == account_id)
-    if category_id is not None:
+    if uncategorized:
+        query = query.filter(models.Transaction.category_id.is_(None))
+    elif category_id is not None:
         query = query.filter(models.Transaction.category_id == category_id)
     if date_from is not None:
         query = query.filter(models.Transaction.date >= date_from)
     if date_to is not None:
         query = query.filter(models.Transaction.date <= date_to)
+    if transaction_type == "income":
+        query = query.filter(models.Transaction.amount > 0)
+    elif transaction_type == "expenses":
+        query = query.filter(models.Transaction.amount < 0)
+    if amount_min is not None:
+        query = query.filter(sqlfunc.abs(models.Transaction.amount) >= amount_min)
+    if amount_max is not None:
+        query = query.filter(sqlfunc.abs(models.Transaction.amount) <= amount_max)
     return query.order_by(models.Transaction.date.desc()).all()
 
 
@@ -184,6 +202,20 @@ def db_account_exists(account_id: int) -> bool:
     return True
 
 
+def _auto_category_name(description: str) -> Optional[str]:
+    """
+    Return a predefined category name if the description matches a known pattern.
+    This catches inter-account transfers that should never count as spending.
+    Add more patterns here as needed.
+    """
+    desc_lower = description.lower()
+    # Chase checking: "Payment To Chase Card Ending In XXXX"
+    # More broadly: any "payment to ... card ending in" phrasing
+    if "card ending in" in desc_lower and "payment" in desc_lower:
+        return "Credit Card Payment"
+    return None
+
+
 @router.post("/csv/import", response_model=schemas.CsvImportResult)
 def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
     """
@@ -248,8 +280,10 @@ def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
                 skipped_duplicates += 1
                 continue
 
-            # ── Category (auto-create if needed) ────────────────────────────
+            # ── Category ─────────────────────────────────────────────────────
             category_id: Optional[int] = None
+
+            # Step 1: use the CSV column mapping if one was provided
             if cat_col:
                 raw_cat = str(row.get(cat_col) or "").strip()
                 if raw_cat:
@@ -261,6 +295,17 @@ def import_csv(body: schemas.CsvImportRequest, db: Session = Depends(get_db)):
                         db.add(cat)
                         db.flush()  # get the id without a full commit
                     category_id = cat.id
+
+            # Step 2: if no category yet, check description patterns.
+            # This auto-tags credit card payments and similar transfers.
+            if category_id is None:
+                auto_name = _auto_category_name(parsed_desc)
+                if auto_name:
+                    auto_cat = db.query(models.Category).filter(
+                        models.Category.name == auto_name
+                    ).first()
+                    if auto_cat:
+                        category_id = auto_cat.id
 
             # ── Insert ──────────────────────────────────────────────────────
             tx = models.Transaction(

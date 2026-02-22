@@ -104,3 +104,11 @@ export const getSpendingSummary = (month) =>
 // Returns total expense spending per month for the last N months
 export const getMonthlySpending = (months = 6) =>
   api.get('/spending/monthly', { params: { months } }).then((r) => r.data)
+
+// Returns income grouped by description for a given month
+export const getIncomeSummary = (month) =>
+  api.get('/spending/income-summary', { params: { month } }).then((r) => r.data)
+
+// Returns monthly spending + income totals for the last N months (for time series chart)
+export const getMonthlyCashFlow = (months = 6) =>
+  api.get('/spending/monthly-cashflow', { params: { months } }).then((r) => r.data)

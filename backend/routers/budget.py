@@ -9,7 +9,7 @@ from database import get_db
 router = APIRouter(prefix="/api/v1")
 
 # Categories excluded from spending summaries (not real expenses)
-EXCLUDED_CATEGORIES = {"Income", "Savings Transfer", "Investment"}
+EXCLUDED_CATEGORIES = {"Credit Card Payment", "Income", "Savings Transfer", "Investment"}
 
 
 # ── Budget CRUD ────────────────────────────────────────────────────────────────
@@ -162,6 +162,88 @@ def get_spending_summary(month: str, db: Session = Depends(get_db)):
 
     result.sort(key=lambda x: x.total_spent, reverse=True)
     return result
+
+
+@router.get("/spending/income-summary", response_model=list[schemas.IncomeByDescription])
+def get_income_summary(month: str, db: Session = Depends(get_db)):
+    """
+    Income grouped by description for a given month (YYYY-MM).
+    Only includes positive-amount transactions from non-credit-card accounts.
+    (Positive amounts in CC statements are payment credits, not real income.)
+    """
+    year, mon = month.split("-")
+    rows = (
+        db.query(
+            models.Transaction.description,
+            func.sum(models.Transaction.amount).label("total"),
+        )
+        .join(models.Account, models.Transaction.account_id == models.Account.id)
+        .filter(
+            func.strftime("%Y", models.Transaction.date) == year,
+            func.strftime("%m", models.Transaction.date) == mon,
+            models.Transaction.amount > 0,
+            models.Account.type != "credit_card",
+        )
+        .group_by(models.Transaction.description)
+        .order_by(func.sum(models.Transaction.amount).desc())
+        .all()
+    )
+    return [
+        schemas.IncomeByDescription(description=r.description, total_income=r.total)
+        for r in rows
+    ]
+
+
+@router.get("/spending/monthly-cashflow", response_model=list[schemas.MonthlyCashFlow])
+def get_monthly_cashflow(months: int = 6, db: Session = Depends(get_db)):
+    """
+    Total expenses and income per month for the last N months.
+    Returns data sorted oldest → newest so charts render left-to-right.
+    """
+    expense_rows = (
+        db.query(
+            func.strftime("%Y-%m", models.Transaction.date).label("month"),
+            func.sum(models.Transaction.amount).label("total"),
+        )
+        .filter(models.Transaction.amount < 0)
+        .group_by(func.strftime("%Y-%m", models.Transaction.date))
+        .all()
+    )
+    income_rows = (
+        db.query(
+            func.strftime("%Y-%m", models.Transaction.date).label("month"),
+            func.sum(models.Transaction.amount).label("total"),
+        )
+        .join(models.Account, models.Transaction.account_id == models.Account.id)
+        .filter(
+            models.Transaction.amount > 0,
+            models.Account.type != "credit_card",
+        )
+        .group_by(func.strftime("%Y-%m", models.Transaction.date))
+        .all()
+    )
+
+    # Merge both into a dict keyed by month
+    cashflow: dict[str, dict] = {}
+    for r in expense_rows:
+        cashflow.setdefault(r.month, {"total_spent": 0.0, "total_income": 0.0})
+        cashflow[r.month]["total_spent"] = abs(r.total)
+    for r in income_rows:
+        cashflow.setdefault(r.month, {"total_spent": 0.0, "total_income": 0.0})
+        cashflow[r.month]["total_income"] = r.total
+
+    # Take the N most recent months, then sort oldest → newest for the chart
+    sorted_months = sorted(cashflow.keys(), reverse=True)[:months]
+    sorted_months.reverse()
+
+    return [
+        schemas.MonthlyCashFlow(
+            month=m,
+            total_spent=cashflow[m]["total_spent"],
+            total_income=cashflow[m]["total_income"],
+        )
+        for m in sorted_months
+    ]
 
 
 @router.get("/spending/monthly", response_model=list[schemas.MonthlyTotal])
